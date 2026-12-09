@@ -59,8 +59,27 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Build debug APK
+        id: debug_build
         working-directory: ${{ env.PROJECT_DIR }}
-        run: gradle assembleDebug --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set +e
+          gradle assembleDebug --no-daemon --console=plain --stacktrace > "$GITHUB_WORKSPACE/build.log" 2>&1
+          CODE=$?
+          if [ $CODE -ne 0 ]; then
+            {
+              echo "## Ошибка сборки (короткая выжимка)"
+              echo '```'
+              echo "--- Ошибки компиляции Kotlin (строки 'e: ') ---"
+              grep -E '^e: ' "$GITHUB_WORKSPACE/build.log" | head -n 40
+              echo "--- Что пошло не так ---"
+              grep -A 12 -E 'What went wrong' "$GITHUB_WORKSPACE/build.log" | head -n 30
+              echo "--- Не удалось скачать/найти ---"
+              grep -E "Could not (GET|resolve|download|HEAD)|Received status code|Connection (reset|timed out)" "$GITHUB_WORKSPACE/build.log" | sort -u | head -n 15
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          exit $CODE
 
       - name: Build release APK (быстрее и плавнее дебага)
         id: release_build
@@ -78,6 +97,14 @@ jobs:
           [ -f "$DEBUG_APK" ] && cp "$DEBUG_APK" dist/momo-camera-debug.apk || true
           [ -f "$RELEASE_APK" ] && cp "$RELEASE_APK" dist/momo-camera-release.apk || true
           ls -la dist
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload APKs as artifact
         if: always()
